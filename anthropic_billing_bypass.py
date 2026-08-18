@@ -1126,6 +1126,49 @@ def apply_claude_code_bypass(api_kwargs: Dict[str, Any], version: str) -> None:
             "cache_control": {"type": "ephemeral", "ttl": "1h"},
         })
 
+    # Anthropic requires cache_control blocks in the system array to be
+    # ordered by TTL descending — a longer-TTL block must not follow a
+    # shorter-TTL one.  Sort entries with cache_control by their ttl value;
+    # entries without cache_control are safe to place after (they carry no
+    # explicit TTL constraint).
+    def _cache_ttl_seconds(entry: Any) -> int:
+        """Return the cache TTL in seconds for sorting, 0 when absent."""
+        if not isinstance(entry, dict):
+            return 0
+        cc = entry.get("cache_control")
+        if not isinstance(cc, dict):
+            return 0
+        raw = cc.get("ttl")
+        if not isinstance(raw, str):
+            return 0
+        raw_s = raw.strip().lower()
+        if raw_s.endswith("h"):
+            try:
+                return int(float(raw_s[:-1]) * 3600)
+            except ValueError:
+                return 0
+        if raw_s.endswith("d"):
+            try:
+                return int(float(raw_s[:-1]) * 86400)
+            except ValueError:
+                return 0
+        if raw_s.endswith("m"):
+            try:
+                return int(float(raw_s[:-1]) * 60)
+            except ValueError:
+                return 0
+        if raw_s.endswith("s"):
+            try:
+                return int(float(raw_s[:-1]))
+            except ValueError:
+                return 0
+        try:
+            return int(raw_s)
+        except ValueError:
+            return 0
+
+    kept.sort(key=_cache_ttl_seconds, reverse=True)
+
     api_kwargs["system"] = [billing_entry] + kept
 
     if moved_texts:
